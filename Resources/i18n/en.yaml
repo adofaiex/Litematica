@@ -1,0 +1,14 @@
+# Litematica English UI strings.
+# Values may contain {0}-style string.Format placeholders.
+
+_lang:
+  code: en
+  name: English
+  systemLanguages:
+    - English
+
+settings:
+  enabled: "Enable Litematica"
+  language: "Language"
+  languageAuto: "Auto (follow game)"
+  hint: "Litematica — projection mod for ADOFAI."

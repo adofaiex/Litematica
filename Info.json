@@ -1,0 +1,13 @@
+{
+  "Id": "Litematica",
+  "DisplayName": "Litematica",
+  "Author": "adofaiex",
+  "Description": "Projection mod for ADOFAI.",
+  "Version": "0.1.0",
+  "ManagerVersion": "0.27.0",
+  "Requirements": [],
+  "AssemblyName": "Litematica.Loader.UMM.dll",
+  "EntryMethod": "Litematica.Loaders.UmmEntry.Load",
+  "HomePage": "",
+  "Repository": "https://github.com/adofaiex/Litematica"
+}

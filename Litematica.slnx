@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="core/Litematica.Core.csproj" />
+  <Project Path="loaders/bepinex/Litematica.Loader.BepInEx.csproj" />
+  <Project Path="loaders/melon/Litematica.Loader.Melon.csproj" />
+  <Project Path="loaders/umm/Litematica.Loader.UMM.csproj" />
+</Solution>

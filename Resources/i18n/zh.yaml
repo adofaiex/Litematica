@@ -1,0 +1,15 @@
+# Litematica 简体中文界面文案。
+# 值中可使用 {0} 形式的 string.Format 占位符。
+
+_lang:
+  code: zh
+  name: 中文
+  systemLanguages:
+    - ChineseSimplified
+    - ChineseTraditional
+
+settings:
+  enabled: "启用 Litematica"
+  language: "语言"
+  languageAuto: "自动（跟随游戏）"
+  hint: "Litematica —— ADOFAI 投影模组。"
