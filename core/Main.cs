@@ -25,7 +25,8 @@ namespace Litematica
             if (!Settings.Enabled)
                 return;
 
-            // Per-frame mod logic goes here.
+            // The editor drives per-frame logic via Harmony-patched hooks instead,
+            // so the backpack stays tied to the editor's own lifecycle.
         }
 
         private static void OnToggle(bool value)

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
-using System.Reflection.Emit;
 using HarmonyLib;
+using ADOFAI;
+using DG.Tweening;
+using UnityEngine;
 
 // ReSharper disable UnusedMember.Global
 // ReSharper disable UnusedType.Global
@@ -10,103 +12,259 @@ using HarmonyLib;
 
 namespace Litematica
 {
-    /// <summary>
-    /// All Harmony patches live here as nested classes. PatchManager discovers every
-    /// nested type carrying [HarmonyPatch] automatically; each patch is applied/removed
-    /// individually and gated by <see cref="Main.Settings.Enabled"/>.
-    ///
-    /// Template:
-    /// <code>
-    /// [HarmonyPatch(typeof(SomeGameClass), nameof(SomeGameClass.SomeMethod))]
-    /// public static class SomeGameClass_SomeMethod
-    /// {
-    ///     // Simplest form:
-    ///     public static void Postfix(SomeGameClass __instance) { ... }
-    ///
-    ///     // IL injection form (see helpers below):
-    ///     public static IEnumerable&lt;CodeInstruction&gt; Transpiler(IEnumerable&lt;CodeInstruction&gt; instructions)
-    ///     {
-    ///         var codes = new List&lt;CodeInstruction&gt;(instructions);
-    ///         InjectAtStart(codes, new CodeInstruction(OpCodes.Ldarg_0),
-    ///             OpCodes.Call, typeof(ThisPatch).GetMethod(nameof(OnStart),
-    ///                 BindingFlags.Static | BindingFlags.NonPublic)!);
-    ///         return codes;
-    ///     }
-    ///
-    ///     private static void OnStart(SomeGameClass __instance)
-    ///     {
-    ///         if (!Main.Settings.Enabled) return;
-    ///         try { /* mod logic */ }
-    ///         catch (Exception ex) { Main.Handler?.Error($"[Litematica][Patch] failed: {ex}"); }
-    ///     }
-    /// }
-    /// </code>
-    /// </summary>
     public static class Patches
     {
-        // ---------- transpiler helpers ----------
+        internal const LevelEventType BackpackType = (LevelEventType)9001;
+        internal const string BackpackName = "LitematicaBackpack";
 
-        /// <summary>Inserts [prefixInsts..., call] at the very start of the method, moving any
-        /// branch labels off the original first instruction.</summary>
-        private static void InjectAtStart(List<CodeInstruction> codes, CodeInstruction prefixInst,
-            OpCode callOp, MethodInfo target)
+        [HarmonyPatch]
+        public static class RDUtils_ParseEnum
         {
-            InjectAtStart(codes, new[] { prefixInst }, callOp, target);
-        }
-
-        private static void InjectAtStart(List<CodeInstruction> codes,
-            CodeInstruction prefixInst1, CodeInstruction prefixInst2, OpCode callOp, MethodInfo target)
-        {
-            InjectAtStart(codes, new[] { prefixInst1, prefixInst2 }, callOp, target);
-        }
-
-        private static void InjectAtStart(List<CodeInstruction> codes, CodeInstruction[] prefixInsts,
-            OpCode callOp, MethodInfo target)
-        {
-            var injected = new List<CodeInstruction>(prefixInsts)
+            internal static MethodBase TargetMethod()
             {
-                new(callOp, target)
+                return AccessTools.Method(typeof(RDUtils), "ParseEnum", null, null)
+                    .MakeGenericMethod(new Type[] { typeof(LevelEventType) });
+            }
+
+            public static bool Prefix(string str, ref LevelEventType defaultValue, ref LevelEventType __result)
+            {
+                if (str == BackpackName) { __result = BackpackType; return false; }
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(EditorConstants), "IsSetting")]
+        public static class EditorConstants_IsSetting
+        {
+            public static void Postfix(LevelEventType type, ref bool __result)
+            {
+                if ((int)type == (int)BackpackType) __result = true;
+            }
+        }
+
+        [HarmonyPatch(typeof(scnEditor), "Awake")]
+        public static class scnEditor_Awake
+        {
+            public static void Postfix(scnEditor __instance)
+            {
+                if (!Main.Settings.Enabled) return;
+                try { RegisterSettingsInfo(); }
+                catch (Exception ex) { Main.Handler?.Error($"[Litematica][Patch] Awake: {ex}"); }
+            }
+        }
+
+        private static void RegisterSettingsInfo()
+        {
+            if (GCS.settingsInfo == null || GCS.settingsInfo.ContainsKey(BackpackName)) return;
+            GCS.settingsInfo[BackpackName] = new LevelEventInfo
+            {
+                name = BackpackName,
+                type = BackpackType,
+                categories = new List<LevelEventCategory>(),
+                executionTime = LevelEventExecutionTime.Special,
+                propertiesInfo = new Dictionary<string, ADOFAI.PropertyInfo>()
             };
-            if (codes.Count > 0)
-                codes[0].MoveLabelsTo(injected[0]);
-            codes.InsertRange(0, injected);
         }
 
-        /// <summary>Inserts [prefixInsts..., call] right before every 'ret' so the call runs on
-        /// all exit paths. Branch labels targeting a ret are moved to the inserted call.</summary>
-        private static void InjectBeforeEveryRet(List<CodeInstruction> codes, CodeInstruction prefixInst,
-            OpCode callOp, MethodInfo target)
+        // --- Init 前注入图标，Init 后创建 UI ---
+        [HarmonyPatch(typeof(InspectorPanel), "Init")]
+        public static class InspectorPanel_Init
         {
-            InjectBeforeEveryRet(codes, new[] { prefixInst }, callOp, target);
-        }
-
-        private static void InjectBeforeEveryRet(List<CodeInstruction> codes,
-            OpCode callOp, MethodInfo target)
-        {
-            InjectBeforeEveryRet(codes, Array.Empty<CodeInstruction>(), callOp, target);
-        }
-
-        private static void InjectBeforeEveryRet(List<CodeInstruction> codes,
-            CodeInstruction prefixInst1, CodeInstruction prefixInst2, OpCode callOp, MethodInfo target)
-        {
-            InjectBeforeEveryRet(codes, new[] { prefixInst1, prefixInst2 }, callOp, target);
-        }
-
-        private static void InjectBeforeEveryRet(List<CodeInstruction> codes, CodeInstruction[] prefixInsts,
-            OpCode callOp, MethodInfo target)
-        {
-            for (var i = 0; i < codes.Count; i++)
+            public static void Prefix()
             {
-                if (codes[i].opcode != OpCodes.Ret) continue;
-
-                var injected = new List<CodeInstruction>(prefixInsts)
+                if (!Main.Settings.Enabled) return;
+                try
                 {
-                    new(callOp, target)
-                };
-                codes[i].MoveLabelsTo(injected[0]);
-                codes[i].MoveBlocksTo(injected[0]);
-                codes.InsertRange(i, injected);
-                i += injected.Count;
+                    if (GCS.levelEventIcons != null && !GCS.levelEventIcons.ContainsKey(BackpackType))
+                    {
+                        var icon = BackpackUi.GetIconSprite();
+                        if (icon != null) GCS.levelEventIcons[BackpackType] = icon;
+                    }
+                }
+                catch { }
+            }
+
+            public static void Postfix(InspectorPanel __instance)
+            {
+                if (!Main.Settings.Enabled) return;
+                try
+                {
+                    BackpackController.Attach(ADOBase.editor);
+                    BackpackUi.BuildCardsInPanel(__instance);
+                }
+                catch { }
+            }
+        }
+
+        // --- ShowPanel: 接管 BackpackType ---
+        [HarmonyPatch(typeof(InspectorPanel), "ShowPanel")]
+        public static class InspectorPanel_ShowPanel
+        {
+            public static bool Prefix(InspectorPanel __instance, LevelEventType eventType)
+            {
+                if (!Main.Settings.Enabled) return true;
+                if ((int)eventType != (int)BackpackType) return true;
+
+                try
+                {
+                    foreach (var p in __instance.panelsList)
+                        p.gameObject.SetActive(false);
+
+                    foreach (Transform child in __instance.tabs)
+                    {
+                        var tab = child.GetComponent<InspectorTab>();
+                        if (tab != null)
+                            tab.SetSelected((int)tab.levelEventType == (int)BackpackType);
+                    }
+
+                    // 找到我们的 PropertiesPanel 并显示
+                    foreach (var p in __instance.panelsList)
+                    {
+                        if (p.levelEventType == (LevelEventType)BackpackType)
+                        {
+                            p.gameObject.SetActive(true);
+                            break;
+                        }
+                    }
+
+                    __instance.title.text = LmI18n.Get("backpack.tabTitle");
+                    __instance.titleCanvas.SetActive(true);
+                    __instance.selectedEventType = (LevelEventType)BackpackType;
+                    BackpackUi.RefreshCards();
+                }
+                catch { }
+
+                return false;
+            }
+
+            public static void Postfix(InspectorPanel __instance, LevelEventType eventType)
+            {
+                if (!Main.Settings.Enabled) return;
+                if ((int)eventType == (int)BackpackType) return;
+                try { BackpackUi.HideBackpackPanel(); }
+                catch { }
+            }
+        }
+
+        // --- OnPointerClick ---
+        [HarmonyPatch(typeof(InspectorTab), "OnPointerClick")]
+        public static class InspectorTab_OnPointerClick
+        {
+            public static bool Prefix(InspectorTab __instance)
+            {
+                if ((int)__instance.levelEventType != (int)BackpackType) return true;
+
+                try
+                {
+                    var panel = __instance.panel;
+                    if (panel == null) return true;
+
+                    if (BackpackUi.IsPanelVisible)
+                    {
+                        BackpackUi.HideBackpackPanel();
+                        panel.selectedEventType = LevelEventType.None;
+                        __instance.SetSelected(false);
+                    }
+                    else
+                    {
+                        panel.selectedEventType = (LevelEventType)BackpackType;
+                        panel.ShowPanel((LevelEventType)BackpackType);
+                        __instance.SetSelected(true);
+                    }
+                }
+                catch { }
+
+                return false;
+            }
+        }
+
+        // --- SetEventTabCycleButtonVisibility (PACL2) ---
+        [HarmonyPatch("PACL2.Features.Timeline.TimelineUtil", "SetEventTabCycleButtonVisibility")]
+        public static class TimelineUtil_SetEventTabCycleButtonVisibility
+        {
+            public static bool Prefix(InspectorTab inspectorTab, bool selected, bool showCycleButtons)
+            {
+                if ((int)inspectorTab.levelEventType != (int)BackpackType) return true;
+
+                inspectorTab.cycleButtons.gameObject.SetActive(false);
+                var rect = inspectorTab.GetComponent<RectTransform>();
+                rect.DOKill();
+                rect.DOSizeDelta(new Vector2(0f, rect.sizeDelta.y), 0.05f).SetUpdate(true);
+                float posX = selected ? 0f : 3f;
+                rect.DOAnchorPosX(posX, 0.05f).SetUpdate(true);
+
+                float alpha = selected ? 0.7f : 0.45f;
+                var colors = inspectorTab.button.colors;
+                colors.normalColor = new Color(1f, 1f, 1f, alpha);
+                inspectorTab.button.colors = colors;
+
+                inspectorTab.icon.DOKill();
+                inspectorTab.icon.DOColor(new Color(1f, 1f, 1f, selected ? 1f : 0.6f), 0.05f).SetUpdate(true);
+
+                return false;
+            }
+        }
+
+        // --- SetSelected fallback ---
+        [HarmonyPatch(typeof(InspectorTab), "SetSelected")]
+        public static class InspectorTab_SetSelected
+        {
+            public static bool Prefix(InspectorTab __instance, bool selected)
+            {
+                if ((int)__instance.levelEventType != (int)BackpackType) return true;
+
+                __instance.cycleButtons.gameObject.SetActive(false);
+                var rect = __instance.GetComponent<RectTransform>();
+                rect.DOKill();
+                rect.DOSizeDelta(new Vector2(0f, rect.sizeDelta.y), 0.05f).SetUpdate(true);
+                float posX = selected ? 0f : 3f;
+                rect.DOAnchorPosX(posX, 0.05f).SetUpdate(true);
+
+                float alpha = selected ? 0.7f : 0.45f;
+                var colors = __instance.button.colors;
+                colors.normalColor = new Color(1f, 1f, 1f, alpha);
+                __instance.button.colors = colors;
+
+                __instance.icon.DOKill();
+                __instance.icon.DOColor(new Color(1f, 1f, 1f, selected ? 1f : 0.6f), 0.05f).SetUpdate(true);
+
+                return false;
+            }
+        }
+
+        // --- Update ---
+        [HarmonyPatch(typeof(scnEditor), "Update")]
+        public static class scnEditor_Update
+        {
+            private static bool _logged;
+
+            public static void Prefix(scnEditor __instance)
+            {
+                if (!Main.Settings.Enabled) return;
+                try
+                {
+                    if (!_logged)
+                    {
+                        _logged = true;
+                        Main.Handler?.Log($"{BuildInfo.LogPrefix}[Backpatch] Update patch running!");
+                    }
+                    if (Input.GetMouseButtonDown(2))
+                        Main.Handler?.Log($"{BuildInfo.LogPrefix}[Backpack] MiddleClick in Update! alt={Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt)}");
+                    BackpackController.Tick(__instance);
+                }
+                catch (Exception ex) { Main.Handler?.Error($"[Litematica][Patch] Update: {ex}"); }
+            }
+        }
+
+        // --- HandleMouseActions ---
+        [HarmonyPatch(typeof(scnEditor), "HandleMouseActions")]
+        public static class scnEditor_HandleMouseActions
+        {
+            public static bool Prefix(scnEditor __instance)
+            {
+                if (!Main.Settings.Enabled) return true;
+                try { return BackpackController.AllowNativeMouse(__instance); }
+                catch { return true; }
             }
         }
     }
