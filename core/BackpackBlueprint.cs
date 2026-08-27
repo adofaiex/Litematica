@@ -10,16 +10,12 @@ using GDMiniJSON;
 
 namespace Litematica
 {
-    /// <summary>
-    /// A reusable, ordered selection of ADOFAI floors. Event data is stored in the
-    /// game's encoded form so future game-side property migrations still apply when
-    /// a blueprint is restored.
-    /// </summary>
     public sealed class BackpackBlueprint
     {
         public string Id { get; private set; } = Guid.NewGuid().ToString("N");
         public string Name { get; set; } = string.Empty;
         public string CreatedUtc { get; private set; } = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        public string? ThumbnailPath { get; set; }
         public List<BackpackFloor> Floors { get; } = new();
 
         public int EventCount => Floors.Sum(floor => floor.Events.Count);
@@ -40,8 +36,10 @@ namespace Litematica
                 Name = LmI18n.GetF("backpack.defaultName", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture))
             };
 
-            foreach (var floor in selected)
+            float prevAbsoluteAngle = 0f;
+            for (var i = 0; i < selected.Count; i++)
             {
+                var floor = selected[i];
                 var direction = floor.stringDirection;
                 var angle = floor.floatDirection;
                 if (floor.seqID == 0)
@@ -58,7 +56,24 @@ namespace Litematica
                     direction = 'R';
                 }
 
-                var storedFloor = new BackpackFloor(direction, angle);
+                float relativeAngle;
+                if (i == 0)
+                {
+                    relativeAngle = 0f;
+                    prevAbsoluteAngle = angle;
+                }
+                else if (angle >= 999f || prevAbsoluteAngle >= 999f)
+                {
+                    relativeAngle = 0f;
+                    if (angle < 999f) prevAbsoluteAngle = angle;
+                }
+                else
+                {
+                    relativeAngle = angle - prevAbsoluteAngle;
+                    prevAbsoluteAngle = angle;
+                }
+
+                var storedFloor = new BackpackFloor(direction, angle, relativeAngle);
                 foreach (var levelEvent in editor.events.Where(e => e.floor == floor.seqID))
                     storedFloor.Events.Add(BackpackEvent.Capture(levelEvent, floor.seqID, editor, selectedIndices));
 
@@ -77,13 +92,16 @@ namespace Litematica
             foreach (var floor in Floors)
                 floors.Add(floor.Encode());
 
-            return new Dictionary<string, object>
+            var dict = new Dictionary<string, object>
             {
                 ["id"] = Id,
                 ["name"] = Name,
                 ["createdUtc"] = CreatedUtc,
                 ["floors"] = floors
             };
+            if (!string.IsNullOrEmpty(ThumbnailPath))
+                dict["thumbnailPath"] = ThumbnailPath;
+            return dict;
         }
 
         internal static BackpackBlueprint? Decode(Dictionary<string, object> data)
@@ -97,7 +115,8 @@ namespace Litematica
                 Id = BackpackData.AsString(data.TryGetValue("id", out var id) ? id : null, Guid.NewGuid().ToString("N")),
                 Name = BackpackData.AsString(data.TryGetValue("name", out var name) ? name : null, "Projection"),
                 CreatedUtc = BackpackData.AsString(data.TryGetValue("createdUtc", out var created) ? created : null,
-                    DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture))
+                    DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)),
+                ThumbnailPath = BackpackData.AsString(data.TryGetValue("thumbnailPath", out var thumb) ? thumb : null, null)
             };
 
             foreach (var rawFloor in floors)
@@ -123,13 +142,15 @@ namespace Litematica
     {
         public char StringDirection { get; }
         public float FloatDirection { get; }
+        public float RelativeAngle { get; }
         public List<BackpackEvent> Events { get; } = new();
         public List<BackpackEvent> Decorations { get; } = new();
 
-        public BackpackFloor(char stringDirection, float floatDirection)
+        public BackpackFloor(char stringDirection, float floatDirection, float relativeAngle)
         {
             StringDirection = stringDirection;
             FloatDirection = floatDirection;
+            RelativeAngle = relativeAngle;
         }
 
         internal Dictionary<string, object> Encode()
@@ -145,6 +166,7 @@ namespace Litematica
             {
                 ["stringDirection"] = StringDirection.ToString(),
                 ["floatDirection"] = FloatDirection,
+                ["relativeAngle"] = RelativeAngle,
                 ["events"] = events,
                 ["decorations"] = decorations
             };
@@ -158,7 +180,8 @@ namespace Litematica
             var directionText = BackpackData.AsString(data.TryGetValue("stringDirection", out var direction) ? direction : null, "R");
             var floor = new BackpackFloor(
                 string.IsNullOrEmpty(directionText) ? 'R' : directionText[0],
-                BackpackData.AsFloat(data.TryGetValue("floatDirection", out var angle) ? angle : null, 0f));
+                BackpackData.AsFloat(data.TryGetValue("floatDirection", out var angle) ? angle : null, 0f),
+                BackpackData.AsFloat(data.TryGetValue("relativeAngle", out var relAngle) ? relAngle : null, 0f));
 
             var events = BackpackData.AsList(data.TryGetValue("events", out var rawEvents) ? rawEvents : null);
             if (events != null)
@@ -186,11 +209,6 @@ namespace Litematica
         }
     }
 
-    /// <summary>
-    /// Stores a game-encoded event plus references to tiles inside this blueprint.
-    /// The game encodes those references relative to the whole level, so preserving
-    /// their blueprint-local target is what makes multi-tile combinations reusable.
-    /// </summary>
     public sealed class BackpackEvent
     {
         private readonly Dictionary<string, object> _data;
@@ -296,42 +314,43 @@ namespace Litematica
 
     internal static class BackpackStore
     {
-        private const int FormatVersion = 1;
+        private const int FormatVersion = 2;
         private static string? _loadedPath;
         private static List<BackpackBlueprint> _blueprints = new();
 
         public static IReadOnlyList<BackpackBlueprint> Blueprints => _blueprints;
         public static string? DirectoryPath => string.IsNullOrEmpty(_loadedPath) ? null : Path.GetDirectoryName(_loadedPath);
+        public static string? ThumbnailsDirectory => DirectoryPath == null ? null : Path.Combine(DirectoryPath, "thumbnails");
         public static bool CanPersist => !string.IsNullOrEmpty(_loadedPath);
 
         public static bool LoadFor(scnEditor editor)
         {
-            var path = GetPath(ADOBase.levelPath);
-            if (string.Equals(path, _loadedPath, StringComparison.Ordinal))
-                return false;
-
-            _loadedPath = path;
-            _blueprints = new List<BackpackBlueprint>();
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
-                return true;
-
-            try
+            var path = GetPath();
+            if (_loadedPath == null)
             {
-                var root = Json.Deserialize(File.ReadAllText(path)) as Dictionary<string, object>;
-                var list = BackpackData.AsList(root != null && root.TryGetValue("blueprints", out var raw) ? raw : null);
-                if (list == null)
+                _loadedPath = path;
+                _blueprints = new List<BackpackBlueprint>();
+                if (string.IsNullOrEmpty(path) || !File.Exists(path))
                     return true;
 
-                foreach (var item in list)
+                try
                 {
-                    var blueprint = BackpackBlueprint.Decode(BackpackData.AsDictionary(item) ?? new Dictionary<string, object>());
-                    if (blueprint != null)
-                        _blueprints.Add(blueprint);
+                    var root = Json.Deserialize(File.ReadAllText(path)) as Dictionary<string, object>;
+                    var list = BackpackData.AsList(root != null && root.TryGetValue("blueprints", out var raw) ? raw : null);
+                    if (list != null)
+                    {
+                        foreach (var item in list)
+                        {
+                            var blueprint = BackpackBlueprint.Decode(BackpackData.AsDictionary(item) ?? new Dictionary<string, object>());
+                            if (blueprint != null)
+                                _blueprints.Add(blueprint);
+                        }
+                    }
                 }
-            }
-            catch (Exception error)
-            {
-                Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] failed to load '{path}': {error.Message}");
+                catch (Exception error)
+                {
+                    Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] failed to load '{path}': {error.Message}");
+                }
             }
 
             return true;
@@ -349,6 +368,10 @@ namespace Litematica
                     return false;
 
                 Directory.CreateDirectory(directory);
+                var thumbsDir = ThumbnailsDirectory;
+                if (thumbsDir != null)
+                    Directory.CreateDirectory(thumbsDir);
+
                 var blueprintData = new List<object>();
                 foreach (var blueprint in _blueprints)
                     blueprintData.Add(blueprint.Encode());
@@ -378,7 +401,9 @@ namespace Litematica
             var index = _blueprints.FindIndex(blueprint => blueprint.Id == id);
             if (index < 0)
                 return false;
+            var bp = _blueprints[index];
             _blueprints.RemoveAt(index);
+            DeleteThumbnail(bp);
             return true;
         }
 
@@ -387,9 +412,26 @@ namespace Litematica
             return string.IsNullOrEmpty(id) ? null : _blueprints.Find(blueprint => blueprint.Id == id);
         }
 
-        private static string? GetPath(string? levelPath)
+        public static string? GetThumbnailPath(BackpackBlueprint blueprint)
         {
-            var directory = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? "", "Litematica");
+            var dir = ThumbnailsDirectory;
+            if (dir == null) return null;
+            return Path.Combine(dir, blueprint.Id + ".png");
+        }
+
+        public static void DeleteThumbnail(BackpackBlueprint blueprint)
+        {
+            var path = GetThumbnailPath(blueprint);
+            if (path != null && File.Exists(path))
+            {
+                try { File.Delete(path); }
+                catch { }
+            }
+        }
+
+        private static string GetPath()
+        {
+            var directory = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? "", ".litematica", "projections");
             return Path.Combine(directory, "backpack.json");
         }
     }

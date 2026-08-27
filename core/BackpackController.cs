@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using ADOFAI;
@@ -22,6 +23,7 @@ namespace Litematica
         private static bool _suppressPasteClick;
         private static float _chargeStartedAt;
         private static string? _lastLoadedPath;
+        private static scrFloor? _previewTarget;
 
         public static bool IsCharging => _charging;
         public static float ChargeProgress => _charging
@@ -55,6 +57,7 @@ namespace Litematica
             {
                 _lastLoadedPath = ADOBase.levelPath;
                 _armedBlueprint = null;
+                _previewTarget = null;
                 HidePreview();
                 BackpackStore.LoadFor(editor);
                 BackpackUi.Refresh(editor);
@@ -63,8 +66,17 @@ namespace Litematica
             if (_armedBlueprint != null)
             {
                 if (Input.GetKeyDown(KeyCode.Escape))
+                {
                     CancelArmedBlueprint(editor);
-                UpdateHoverPreview(editor);
+                }
+                else if (_previewTarget != null && Input.GetKeyDown(KeyCode.Return))
+                {
+                    PasteAfter(editor, _previewTarget, _armedBlueprint);
+                }
+                else
+                {
+                    UpdateHoverPreview(editor);
+                }
             }
             else if (_preview != null && _preview.IsVisible)
             {
@@ -83,8 +95,6 @@ namespace Litematica
             ResetForEditor();
         }
 
-        /// <summary>Called before the editor's native mouse handler. False suppresses
-        /// native handling while a backpack action owns the current button press.</summary>
         public static bool AllowNativeMouse(scnEditor editor)
         {
             try
@@ -115,8 +125,10 @@ namespace Litematica
                         var target = FloorAtPointer(editor);
                         if (target != null)
                         {
-                            PasteAfter(editor, target, _armedBlueprint);
+                            _previewTarget = target;
+                            _preview?.ShowFor(target.entryangle, target.transform.position);
                             _suppressPasteClick = true;
+                            editor.ShowNotification(LmI18n.Get("backpack.previewHint"), new Color(0.35f, 0.9f, 1f));
                             return false;
                         }
                     }
@@ -177,6 +189,8 @@ namespace Litematica
             if (blueprint.Floors.Count == 0)
                 return;
 
+            GenerateThumbnail(editor, blueprint);
+
             BackpackStore.Add(blueprint);
             if (!BackpackStore.Save())
             {
@@ -197,8 +211,9 @@ namespace Litematica
                 return;
 
             _armedBlueprint = blueprint;
+            _previewTarget = null;
             if (_preview == null)
-                _preview = LmPlaceholderPreview.TryCreate(blueprint, FloorSpriteOf(editor), _runtime != null ? _runtime.transform : editor.transform);
+                _preview = LmPlaceholderPreview.TryCreate(blueprint, _runtime != null ? _runtime.transform : editor.transform);
             BackpackUi.Select(editor, blueprint.Id);
             BackpackUi.UpdateStatus(editor);
             editor.ShowNotification(LmI18n.GetF("backpack.armed", blueprint.Name), new Color(0.35f, 0.9f, 1f));
@@ -210,6 +225,7 @@ namespace Litematica
                 return;
 
             _armedBlueprint = null;
+            _previewTarget = null;
             HidePreview();
             BackpackUi.UpdateStatus(editor);
             editor.ShowNotification(LmI18n.Get("backpack.cancelled"));
@@ -248,7 +264,11 @@ namespace Litematica
             }
 
             if (_armedBlueprint?.Id == blueprint.Id)
+            {
                 _armedBlueprint = null;
+                _previewTarget = null;
+                HidePreview();
+            }
             BackpackUi.Select(editor, null);
             BackpackUi.Refresh(editor);
             editor.ShowNotification(LmI18n.Get("backpack.deleted"));
@@ -264,7 +284,7 @@ namespace Litematica
 
         private static bool HandleCharge(scnEditor editor)
         {
-            if (Input.GetMouseButtonUp(1))
+            if (Input.GetMouseButtonUp(2))
             {
                 var charged = ChargeProgress >= 1f;
                 ResetCharge();
@@ -273,7 +293,7 @@ namespace Litematica
                 return false;
             }
 
-            if (!Input.GetMouseButton(1))
+            if (!Input.GetMouseButton(2))
             {
                 ResetCharge();
                 return false;
@@ -326,6 +346,7 @@ namespace Litematica
                 }
 
                 _armedBlueprint = null;
+                _previewTarget = null;
                 HidePreview();
                 BackpackUi.UpdateStatus(editor);
                 editor.ShowNotification(LmI18n.GetF("backpack.pasted", blueprint.Floors.Count), new Color(0.35f, 1f, 0.72f));
@@ -339,14 +360,39 @@ namespace Litematica
 
         private static void InsertFloorData(scnEditor editor, int insertionAfter, IReadOnlyList<BackpackFloor> floors)
         {
-            var insertionIndex = insertionAfter;
+            if (editor.levelData.isOldLevel)
+            {
+                var insertionIndex = insertionAfter;
+                foreach (var floor in floors)
+                {
+                    editor.levelData.pathData = editor.levelData.pathData.Insert(insertionIndex, floor.StringDirection.ToString());
+                    insertionIndex++;
+                }
+                return;
+            }
+
+            float prevAbsoluteAngle;
+            if (insertionAfter >= 0 && insertionAfter < editor.levelData.angleData.Count)
+                prevAbsoluteAngle = editor.levelData.angleData[insertionAfter];
+            else
+                prevAbsoluteAngle = 0f;
+
+            var insertIndex = insertionAfter;
             foreach (var floor in floors)
             {
-                if (editor.levelData.isOldLevel)
-                    editor.levelData.pathData = editor.levelData.pathData.Insert(insertionIndex, floor.StringDirection.ToString());
+                float absoluteAngle;
+                if (floor.RelativeAngle == 0f && floor.FloatDirection >= 999f)
+                {
+                    absoluteAngle = 999f;
+                }
                 else
-                    editor.levelData.angleData.Insert(insertionIndex, floor.FloatDirection);
-                insertionIndex++;
+                {
+                    absoluteAngle = prevAbsoluteAngle + floor.RelativeAngle;
+                    absoluteAngle = ((absoluteAngle % 360f) + 360f) % 360f;
+                    prevAbsoluteAngle = absoluteAngle;
+                }
+                editor.levelData.angleData.Insert(insertIndex, absoluteAngle);
+                insertIndex++;
             }
         }
 
@@ -435,14 +481,19 @@ namespace Litematica
             var target = PointerIsOverUi() ? null : FloorAtPointer(editor);
             if (target == null)
             {
-                if (_preview.IsVisible)
+                if (_previewTarget != null)
+                {
+                    _preview.ShowFor(_previewTarget.entryangle, _previewTarget.transform.position);
+                }
+                else if (_preview.IsVisible)
+                {
                     _preview.Hide();
+                }
                 return;
             }
 
-            var anchorAngle = target.entryangle;
-            var anchorPos = target.transform.position;
-            _preview.ShowFor(anchorAngle, anchorPos);
+            _previewTarget = target;
+            _preview.ShowFor(target.entryangle, target.transform.position);
         }
 
         private static void HidePreview()
@@ -453,15 +504,115 @@ namespace Litematica
             }
         }
 
-        private static Sprite? FloorSpriteOf(scnEditor editor)
+        private static void GenerateThumbnail(scnEditor editor, BackpackBlueprint blueprint)
         {
             try
             {
-                if (editor.floors.Count > 0 && editor.floors[0].floorRenderer != null)
-                    return editor.floors[0].floorRenderer.sprite;
+                var selectedFloors = editor.selectedFloors
+                    .Where(f => f != null)
+                    .OrderBy(f => f.seqID)
+                    .ToList();
+                if (selectedFloors.Count == 0) return;
+
+                var thumbsDir = BackpackStore.ThumbnailsDirectory;
+                if (thumbsDir == null) return;
+                Directory.CreateDirectory(thumbsDir);
+
+                const int thumbSize = 256;
+                const int previewLayer = 31;
+
+                var rt = new RenderTexture(thumbSize, thumbSize, 16, RenderTextureFormat.ARGB32);
+                var camGo = new GameObject("Litematica_ThumbCam");
+                var cam = camGo.AddComponent<Camera>();
+                cam.enabled = false;
+                cam.orthographic = true;
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.08f, 0.09f, 0.12f, 1f);
+                cam.cullingMask = 1 << previewLayer;
+                cam.nearClipPlane = 0.1f;
+                cam.farClipPlane = 50f;
+                cam.targetTexture = rt;
+
+                var allRenderers = new List<Renderer>();
+                var allTransforms = new List<Transform>();
+                var layerBackups = new List<int>();
+
+                Bounds bounds = default;
+                bool hasBounds = false;
+
+                foreach (var floor in selectedFloors)
+                {
+                    floor.GetComponentsInChildren(true, allTransforms);
+                    foreach (var t in allTransforms)
+                    {
+                        layerBackups.Add(t.gameObject.layer);
+                        t.gameObject.layer = previewLayer;
+                    }
+
+                    floor.GetComponentsInChildren(false, allRenderers);
+                    foreach (var r in allRenderers)
+                    {
+                        if (!r.enabled) continue;
+                        if (!hasBounds) { bounds = r.bounds; hasBounds = true; }
+                        else bounds.Encapsulate(r.bounds);
+                    }
+                    allRenderers.Clear();
+                    allTransforms.Clear();
+                }
+
+                if (!hasBounds)
+                {
+                    RestoreLayers(selectedFloors, previewLayer, layerBackups);
+                    UnityEngine.Object.Destroy(camGo);
+                    rt.Release();
+                    return;
+                }
+
+                float extent = Mathf.Max(bounds.extents.x, bounds.extents.y);
+                cam.orthographicSize = Mathf.Clamp(extent * 1.5f, 0.5f, 5f);
+                cam.transform.position = new Vector3(bounds.center.x, bounds.center.y, -10f);
+                cam.Render();
+
+                var activeRT = RenderTexture.active;
+                RenderTexture.active = rt;
+                var tex = new Texture2D(thumbSize, thumbSize, TextureFormat.RGBA32, false);
+                tex.ReadPixels(new Rect(0, 0, thumbSize, thumbSize), 0, 0);
+                tex.Apply();
+                RenderTexture.active = activeRT;
+
+                var thumbPath = BackpackStore.GetThumbnailPath(blueprint);
+                if (thumbPath != null)
+                {
+                    File.WriteAllBytes(thumbPath, tex.EncodeToPNG());
+                    blueprint.ThumbnailPath = thumbPath;
+                }
+
+                RestoreLayers(selectedFloors, previewLayer, layerBackups);
+                UnityEngine.Object.Destroy(camGo);
+                UnityEngine.Object.Destroy(tex);
+                rt.Release();
             }
-            catch { /* ignore */ }
-            return null;
+            catch (Exception error)
+            {
+                Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] thumbnail generation failed: {error.Message}");
+            }
+        }
+
+        private static void RestoreLayers(IList<scrFloor> floors, int targetLayer, List<int> backups)
+        {
+            var idx = 0;
+            var transforms = new List<Transform>();
+            foreach (var floor in floors)
+            {
+                floor.GetComponentsInChildren(true, transforms);
+                foreach (var t in transforms)
+                {
+                    if (idx < backups.Count && t.gameObject.layer == targetLayer)
+                        t.gameObject.layer = backups[idx];
+                    idx++;
+                }
+                transforms.Clear();
+            }
         }
 
         private static void ResetForEditor()
@@ -469,6 +620,7 @@ namespace Litematica
             ResetCharge();
             _suppressPasteClick = false;
             _armedBlueprint = null;
+            _previewTarget = null;
             if (_preview != null)
             {
                 _preview.Dispose();
