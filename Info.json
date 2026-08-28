@@ -9,5 +9,5 @@
   "AssemblyName": "Litematica.Loader.UMM.dll",
   "EntryMethod": "Litematica.Loaders.UmmEntry.Load",
   "HomePage": "",
-  "Repository": "https://github.com/adofaiex/Litematica"
+  "Repository": "https://raw.githubusercontent.com/adofaiex/mod-update/refs/heads/main/Litematica/Repository.json"
 }

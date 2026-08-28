@@ -63,6 +63,9 @@
     <Reference Include="Assembly-CSharp-firstpass">
       <HintPath>$(ManagedAssembliesDir)\Assembly-CSharp-firstpass.dll</HintPath>
     </Reference>
+    <Reference Include="UnityFileDialog">
+      <HintPath>$(ManagedAssembliesDir)\UnityFileDialog.dll</HintPath>
+    </Reference>
     <Reference Include="DOTween">
       <HintPath>$(ManagedAssembliesDir)\DOTween.dll</HintPath>
     </Reference>

@@ -11,6 +11,7 @@ settings:
   enabled: "Enable Litematica"
   language: "Language"
   languageAuto: "Auto (follow game)"
+  storagePath: "Projection storage path (empty = default)"
   hint: "Litematica — projection mod for ADOFAI."
 
 backpack:
@@ -23,6 +24,12 @@ backpack:
   captured: "Saved {0} tile(s) to projections"
   cardMeta: "{0} tiles · {1} events"
   paste: "Paste"
+  export: "Export"
+  import: "Import projection"
+  imported: "Imported projection {0}"
+  importFailed: "Import failed"
+  exported: "Exported to {0}"
+  exportFailed: "Export failed"
   armed: "Projection selected — move the selection point, R rotates it, Enter inserts, Esc cancels"
   rotated: "Rotation offset: {0}°"
   previewHint: "Click tiles to change preview — Enter to insert, Esc to cancel"

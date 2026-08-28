@@ -15,7 +15,10 @@ namespace Litematica
         public string Id { get; private set; } = Guid.NewGuid().ToString("N");
         public string Name { get; set; } = string.Empty;
         public string CreatedUtc { get; private set; } = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
-        public string? ThumbnailPath { get; set; }
+
+        /// <summary>Thumbnail PNG, base64-encoded; embedded so a .lmproj file
+        /// is fully self-contained and shareable.</summary>
+        public string? ThumbnailData { get; set; }
         public List<BackpackFloor> Floors { get; } = new();
 
         public int EventCount => Floors.Sum(floor => floor.Events.Count);
@@ -122,8 +125,8 @@ namespace Litematica
                 ["createdUtc"] = CreatedUtc,
                 ["floors"] = floors
             };
-            if (!string.IsNullOrEmpty(ThumbnailPath))
-                dict["thumbnailPath"] = ThumbnailPath;
+            if (!string.IsNullOrEmpty(ThumbnailData))
+                dict["thumbnail"] = ThumbnailData;
             return dict;
         }
 
@@ -139,7 +142,7 @@ namespace Litematica
                 Name = BackpackData.AsString(data.TryGetValue("name", out var name) ? name : null, "Projection"),
                 CreatedUtc = BackpackData.AsString(data.TryGetValue("createdUtc", out var created) ? created : null,
                     DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture)),
-                ThumbnailPath = BackpackData.AsString(data.TryGetValue("thumbnailPath", out var thumb) ? thumb : null, null)
+                ThumbnailData = BackpackData.AsString(data.TryGetValue("thumbnail", out var thumb) ? thumb : null, null)
             };
 
             foreach (var rawFloor in floors)
@@ -388,7 +391,17 @@ namespace Litematica
                             : root;
                         var blueprint = BackpackBlueprint.Decode(bpData ?? root ?? new Dictionary<string, object>());
                         if (blueprint != null)
+                        {
+                            // Migrate legacy thumbnails written next to the index
+                            // file into the embedded field.
+                            if (string.IsNullOrEmpty(blueprint.ThumbnailData))
+                            {
+                                var legacyThumb = Path.Combine(sub, ThumbFile);
+                                if (File.Exists(legacyThumb))
+                                    blueprint.ThumbnailData = Convert.ToBase64String(File.ReadAllBytes(legacyThumb));
+                            }
                             loaded.Add(blueprint);
+                        }
                     }
                     catch (Exception error)
                     {
@@ -436,6 +449,14 @@ namespace Litematica
             File.WriteAllText(temporaryPath, Json.Serialize(root));
             File.Copy(temporaryPath, Path.Combine(sub, IndexFile), overwrite: true);
             File.Delete(temporaryPath);
+
+            // The thumbnail now lives inside the index; drop the legacy sidecar.
+            var legacyThumb = Path.Combine(sub, ThumbFile);
+            if (File.Exists(legacyThumb))
+            {
+                try { File.Delete(legacyThumb); }
+                catch { }
+            }
         }
 
         public static void Add(BackpackBlueprint blueprint) => _blueprints.Add(blueprint);
@@ -454,23 +475,6 @@ namespace Litematica
         public static BackpackBlueprint? Find(string? id)
         {
             return string.IsNullOrEmpty(id) ? null : _blueprints.Find(blueprint => blueprint.Id == id);
-        }
-
-        public static string? GetThumbnailPath(BackpackBlueprint blueprint)
-        {
-            var dir = DirectoryPath;
-            if (dir == null) return null;
-            return Path.Combine(dir, blueprint.Id, ThumbFile);
-        }
-
-        public static void DeleteThumbnail(BackpackBlueprint blueprint)
-        {
-            var path = GetThumbnailPath(blueprint);
-            if (path != null && File.Exists(path))
-            {
-                try { File.Delete(path); }
-                catch { }
-            }
         }
 
         private static void DeleteProjectionDirectory(BackpackBlueprint blueprint)

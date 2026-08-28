@@ -62,6 +62,25 @@ namespace Litematica
                                     BackpackController.ApplyEnabledState();
                                 }, "settings.enabled"),
                             Separator(),
+                            HBox(
+                                ContainerStyle.None,
+                                sizes,
+                                WidthMax,
+                                Align(
+                                    0.5,
+                                    0,
+                                    Text(LmI18n.Get("settings.storagePath"), TextStyle.Normal, WidthMin),
+                                    Fill(),
+                                    TextField(s.StoragePath ?? "", v =>
+                                    {
+                                        var trimmed = string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+                                        if (trimmed == s.StoragePath) return;
+                                        s.StoragePath = trimmed;
+                                        BackpackController.ApplyStoragePathSetting();
+                                    }, null, ButtonStyle.Element, WidthMin)
+                                )
+                            ),
+                            Separator(),
                             IridiumPreset.IconText(sizes, IconStyle.Information, "settings.hint")
                         )
                     )

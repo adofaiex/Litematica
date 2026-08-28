@@ -12,6 +12,7 @@ settings:
   enabled: "启用 Litematica"
   language: "语言"
   languageAuto: "自动(跟随游戏)"
+  storagePath: "投影存储路径（留空为默认）"
   hint: "Litematica —— ADOFAI 投影模组。"
 
 backpack:
@@ -24,6 +25,12 @@ backpack:
   captured: "已保存 {0} 个砖块至投影"
   cardMeta: "{0} 砖块 · {1} 事件"
   paste: "插入"
+  export: "导出"
+  import: "导入投影"
+  imported: "已导入投影「{0}」"
+  importFailed: "导入失败"
+  exported: "已导出：{0}"
+  exportFailed: "导出失败"
   armed: "已选中投影——移动选择点，按 R 旋转，Enter 插入，Esc 取消"
   rotated: "旋转偏移：{0}°"
   previewHint: "点击砖块可更改预览位置——Enter插入，Esc取消"

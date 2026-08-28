@@ -77,7 +77,7 @@ namespace Litematica
             // been saved yet; this no-ops after the first successful load.
             BackpackStore.LoadFor(editor);
 
-            if (_armedBlueprint != null)
+            if (_armedBlueprint != null && !editor.userIsEditingAnInputField)
             {
                 if (Input.GetKeyDown(KeyCode.Escape))
                 {
@@ -251,7 +251,7 @@ namespace Litematica
         public static void ImportProjection(scnEditor editor)
         {
             var dir = BackpackStore.DirectoryPath ?? DefaultStorageDir();
-            var path = LmFileDialog.ShowOpenFileDialog(LmI18n.Get("backpack.import"), "Litematica 投影 (*.lmproj)|*.lmproj", dir);
+            var path = LmFileDialog.ShowOpenFileDialog(LmI18n.Get("backpack.import"), "Litematica (.lmproj)", "lmproj", dir);
             if (string.IsNullOrEmpty(path)) return;
 
             try
@@ -293,7 +293,7 @@ namespace Litematica
             var dir = BackpackStore.DirectoryPath ?? DefaultStorageDir();
             var safeName = string.IsNullOrWhiteSpace(blueprint.Name) ? "projection" : blueprint.Name;
             foreach (var c in Path.GetInvalidFileNameChars()) safeName = safeName.Replace(c, '_');
-            var path = LmFileDialog.ShowSaveFileDialog(LmI18n.Get("backpack.export"), "Litematica 投影 (*.lmproj)|*.lmproj", dir, safeName + ".lmproj");
+            var path = LmFileDialog.ShowSaveFileDialog(LmI18n.Get("backpack.export"), "Litematica (.lmproj)", "lmproj", dir, safeName + ".lmproj");
             if (string.IsNullOrEmpty(path)) return;
 
             try
@@ -326,6 +326,16 @@ namespace Litematica
             _rotationOffset = 0f;
             HidePreview();
             BackpackUi.Select(editor, null);
+        }
+
+        /// <summary>Reloads the projection store after the storage path setting
+        /// changed (no-op outside the editor).</summary>
+        public static void ApplyStoragePathSetting()
+        {
+            var editor = ADOBase.editor;
+            if (editor == null)
+                return;
+            BackpackStore.OnStoragePathChanged(editor);
         }
 
         /// <summary>
@@ -737,15 +747,8 @@ namespace Litematica
                 tex.Apply();
                 RenderTexture.active = activeRT;
 
-                var thumbPath = BackpackStore.GetThumbnailPath(blueprint);
-                if (thumbPath != null)
-                {
-                    var thumbDir = Path.GetDirectoryName(thumbPath);
-                    if (thumbDir != null)
-                        Directory.CreateDirectory(thumbDir);
-                    File.WriteAllBytes(thumbPath, tex.EncodeToPNG());
-                    blueprint.ThumbnailPath = thumbPath;
-                }
+                // Embedded in the .lmproj so exported files stay self-contained.
+                blueprint.ThumbnailData = Convert.ToBase64String(tex.EncodeToPNG());
 
                 RestoreLayers(selectedFloors, previewLayer, layerBackups);
                 UnityEngine.Object.Destroy(camGo);
