@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using ADOFAI;
 
@@ -259,9 +260,9 @@ namespace Litematica
             var font = GetFont()!;
             var selected = bp.Id == _selectedBlueprintId;
 
-            // --- row root ---
+            // --- row root (clicking the card selects/arms the projection) ---
             var rowGo = new GameObject("Item_" + bp.Id,
-                typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(LayoutElement));
+                typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(LayoutElement), typeof(Button));
             rowGo.transform.SetParent(_listContent, false);
             var rowRect = rowGo.GetComponent<RectTransform>();
             rowRect.sizeDelta = new Vector2(0, RowHeight);
@@ -270,6 +271,26 @@ namespace Litematica
             var rowLe = rowGo.GetComponent<LayoutElement>();
             rowLe.minHeight = RowHeight;
             rowLe.preferredHeight = RowHeight;
+            var rowButton = rowGo.GetComponent<Button>();
+            var rowColors = rowButton.colors;
+            rowColors.highlightedColor = new Color(0.5f, 0.55f, 0.65f, 0.15f);
+            rowColors.pressedColor = new Color(0.4f, 0.45f, 0.55f, 0.25f);
+            rowButton.colors = rowColors;
+            rowButton.onClick.AddListener(() =>
+            {
+                ReleaseUiFocus();
+                if (_editor == null) return;
+                if (_selectedBlueprintId == bp.Id && BackpackController.ArmedBlueprint?.Id == bp.Id)
+                {
+                    // clicking the selected card again disarms it
+                    BackpackController.CancelArmedBlueprint(_editor);
+                }
+                else
+                {
+                    Select(_editor, bp.Id);
+                    BackpackController.Arm(_editor, bp.Id);
+                }
+            });
 
             // --- selection background ---
             var selGo = new GameObject("SelectionBg", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
@@ -335,13 +356,13 @@ namespace Litematica
             var eventCount = bp.Floors.Sum(f => f.Events.Count);
             metaText.text = LmI18n.GetF("backpack.cardMeta", floorCount, eventCount, 0);
 
-            // --- paste button ---
+            // --- paste button (insert immediately at the current selection) ---
             CreateRowButton(rowGo.transform, "Paste",
                 LmI18n.Get("backpack.paste"), new Vector2(-48, 0),
                 new Vector2(40, 22), 12, () =>
                 {
                     if (_editor == null) return;
-                    BackpackController.Arm(_editor, bp.Id);
+                    BackpackController.PasteNow(_editor, bp.Id);
                 });
 
             // --- delete button ---
@@ -362,6 +383,17 @@ namespace Litematica
                 NameText = nameText,
                 MetaText = metaText
             });
+        }
+
+        /// <summary>
+        /// uGUI keeps focus on the clicked button; a later Enter/Space would
+        /// re-trigger it (e.g. disarming the projection instead of pasting).
+        /// </summary>
+        private static void ReleaseUiFocus()
+        {
+            var eventSystem = EventSystem.current;
+            if (eventSystem != null)
+                eventSystem.SetSelectedGameObject(null);
         }
 
         private static void CreateRowButton(Transform parent, string name, string label,

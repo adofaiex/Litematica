@@ -21,6 +21,12 @@ namespace Litematica
         public int EventCount => Floors.Sum(floor => floor.Events.Count);
         public int DecorationCount => Floors.Sum(floor => floor.Decorations.Count);
 
+        internal void AssignNewId()
+        {
+            Id = Guid.NewGuid().ToString("N");
+            CreatedUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
+        }
+
         public static BackpackBlueprint Capture(scnEditor editor)
         {
             var selected = editor.selectedFloors
@@ -37,6 +43,12 @@ namespace Litematica
             };
 
             float prevAbsoluteAngle = 0f;
+            // The chunk's first relative angle is measured against the direction
+            // INTO the tile before the selection (the anchor it will re-attach to).
+            var anchorDirection = 0f;
+            if (selected[0].seqID > 0 && selected[0].seqID - 1 < editor.floors.Count)
+                anchorDirection = AnchorDirectionDeg(editor.floors[selected[0].seqID - 1]);
+
             for (var i = 0; i < selected.Count; i++)
             {
                 var floor = selected[i];
@@ -59,7 +71,7 @@ namespace Litematica
                 float relativeAngle;
                 if (i == 0)
                 {
-                    relativeAngle = 0f;
+                    relativeAngle = angle >= 999f ? 0f : angle - anchorDirection;
                     prevAbsoluteAngle = angle;
                 }
                 else if (angle >= 999f || prevAbsoluteAngle >= 999f)
@@ -84,6 +96,17 @@ namespace Litematica
             }
 
             return blueprint;
+        }
+
+        /// <summary>
+        /// Direction INTO the anchor tile, in game degrees (0 = right, CCW).
+        /// scrLevelMaker: entryangle points backward (travel + PI), hence the
+        /// extra PI when converting back.
+        /// </summary>
+        internal static float AnchorDirectionDeg(scrFloor anchor)
+        {
+            var deg = 90f - (float)((anchor.entryangle + Math.PI) * (180.0 / Math.PI));
+            return (deg % 360f + 360f) % 360f;
         }
 
         internal Dictionary<string, object> Encode()
@@ -315,83 +338,104 @@ namespace Litematica
     internal static class BackpackStore
     {
         private const int FormatVersion = 2;
-        private static string? _loadedPath;
+        private const string IndexFile = "index.lmproj";
+        private const string ThumbFile = "thumb.png";
+
+        private static string? _loadedDir;
         private static List<BackpackBlueprint> _blueprints = new();
 
         public static IReadOnlyList<BackpackBlueprint> Blueprints => _blueprints;
-        public static string? DirectoryPath => string.IsNullOrEmpty(_loadedPath) ? null : Path.GetDirectoryName(_loadedPath);
-        public static string? ThumbnailsDirectory => DirectoryPath == null ? null : Path.Combine(DirectoryPath, "thumbnails");
-        public static bool CanPersist => !string.IsNullOrEmpty(_loadedPath);
+        public static string? DirectoryPath => ComputeDirectoryPath();
+        public static bool CanPersist => DirectoryPath != null;
+
+        private static string ComputeDirectoryPath()
+        {
+            return !string.IsNullOrWhiteSpace(Main.Settings.StoragePath)
+                ? Main.Settings.StoragePath!.Trim()
+                : Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? "", ".litematica", "projections");
+        }
 
         public static bool LoadFor(scnEditor editor)
         {
-            var path = GetPath();
-            if (_loadedPath == null)
+            var dir = DirectoryPath;
+            if (dir == null)
+                return false;
+            if (_loadedDir != dir)
             {
-                _loadedPath = path;
-                _blueprints = new List<BackpackBlueprint>();
-                if (string.IsNullOrEmpty(path) || !File.Exists(path))
-                    return true;
+                _loadedDir = dir;
+                _blueprints = LoadFromDirectory(dir);
+            }
+            return true;
+        }
 
-                try
+        private static List<BackpackBlueprint> LoadFromDirectory(string dir)
+        {
+            var loaded = new List<BackpackBlueprint>();
+            if (!Directory.Exists(dir))
+                return loaded;
+
+            try
+            {
+                foreach (var sub in Directory.GetDirectories(dir))
                 {
-                    var root = Json.Deserialize(File.ReadAllText(path)) as Dictionary<string, object>;
-                    var list = BackpackData.AsList(root != null && root.TryGetValue("blueprints", out var raw) ? raw : null);
-                    if (list != null)
+                    var indexFile = Path.Combine(sub, IndexFile);
+                    if (!File.Exists(indexFile)) continue;
+                    try
                     {
-                        foreach (var item in list)
-                        {
-                            var blueprint = BackpackBlueprint.Decode(BackpackData.AsDictionary(item) ?? new Dictionary<string, object>());
-                            if (blueprint != null)
-                                _blueprints.Add(blueprint);
-                        }
+                        var root = BackpackData.AsDictionary(Json.Deserialize(File.ReadAllText(indexFile)));
+                        var bpData = root != null && root.TryGetValue("blueprint", out var raw)
+                            ? BackpackData.AsDictionary(raw)
+                            : root;
+                        var blueprint = BackpackBlueprint.Decode(bpData ?? root ?? new Dictionary<string, object>());
+                        if (blueprint != null)
+                            loaded.Add(blueprint);
+                    }
+                    catch (Exception error)
+                    {
+                        Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] failed to read '{indexFile}': {error.Message}");
                     }
                 }
-                catch (Exception error)
-                {
-                    Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] failed to load '{path}': {error.Message}");
-                }
+                loaded.Sort((a, b) => string.CompareOrdinal(a.CreatedUtc, b.CreatedUtc));
             }
-
-            return true;
+            catch (Exception error)
+            {
+                Main.Handler?.Warning($"{BuildInfo.LogPrefix}[Backpack] failed to load '{dir}': {error.Message}");
+            }
+            return loaded;
         }
 
         public static bool Save()
         {
-            if (string.IsNullOrEmpty(_loadedPath))
+            var dir = DirectoryPath;
+            if (dir == null)
                 return false;
 
             try
             {
-                var directory = Path.GetDirectoryName(_loadedPath);
-                if (string.IsNullOrEmpty(directory))
-                    return false;
-
-                Directory.CreateDirectory(directory);
-                var thumbsDir = ThumbnailsDirectory;
-                if (thumbsDir != null)
-                    Directory.CreateDirectory(thumbsDir);
-
-                var blueprintData = new List<object>();
                 foreach (var blueprint in _blueprints)
-                    blueprintData.Add(blueprint.Encode());
-
-                var root = new Dictionary<string, object>
-                {
-                    ["formatVersion"] = FormatVersion,
-                    ["blueprints"] = blueprintData
-                };
-                var temporaryPath = _loadedPath + ".tmp";
-                File.WriteAllText(temporaryPath, Json.Serialize(root));
-                File.Copy(temporaryPath, _loadedPath, overwrite: true);
-                File.Delete(temporaryPath);
+                    WriteProjection(dir, blueprint);
                 return true;
             }
             catch (Exception error)
             {
-                Main.Handler?.Error($"{BuildInfo.LogPrefix}[Backpack] failed to save '{_loadedPath}': {error.Message}");
+                Main.Handler?.Error($"{BuildInfo.LogPrefix}[Backpack] failed to save '{dir}': {error.Message}");
                 return false;
             }
+        }
+
+        private static void WriteProjection(string dir, BackpackBlueprint blueprint)
+        {
+            var sub = Path.Combine(dir, blueprint.Id);
+            Directory.CreateDirectory(sub);
+            var root = new Dictionary<string, object>
+            {
+                ["formatVersion"] = FormatVersion,
+                ["blueprint"] = blueprint.Encode()
+            };
+            var temporaryPath = Path.Combine(sub, IndexFile + ".tmp");
+            File.WriteAllText(temporaryPath, Json.Serialize(root));
+            File.Copy(temporaryPath, Path.Combine(sub, IndexFile), overwrite: true);
+            File.Delete(temporaryPath);
         }
 
         public static void Add(BackpackBlueprint blueprint) => _blueprints.Add(blueprint);
@@ -403,7 +447,7 @@ namespace Litematica
                 return false;
             var bp = _blueprints[index];
             _blueprints.RemoveAt(index);
-            DeleteThumbnail(bp);
+            DeleteProjectionDirectory(bp);
             return true;
         }
 
@@ -414,9 +458,9 @@ namespace Litematica
 
         public static string? GetThumbnailPath(BackpackBlueprint blueprint)
         {
-            var dir = ThumbnailsDirectory;
+            var dir = DirectoryPath;
             if (dir == null) return null;
-            return Path.Combine(dir, blueprint.Id + ".png");
+            return Path.Combine(dir, blueprint.Id, ThumbFile);
         }
 
         public static void DeleteThumbnail(BackpackBlueprint blueprint)
@@ -429,10 +473,27 @@ namespace Litematica
             }
         }
 
-        private static string GetPath()
+        private static void DeleteProjectionDirectory(BackpackBlueprint blueprint)
         {
-            var directory = Path.Combine(Path.GetDirectoryName(Application.dataPath) ?? "", ".litematica", "projections");
-            return Path.Combine(directory, "backpack.json");
+            var dir = DirectoryPath;
+            if (dir == null) return;
+            var sub = Path.Combine(dir, blueprint.Id);
+            try
+            {
+                if (Directory.Exists(sub))
+                    Directory.Delete(sub, recursive: true);
+            }
+            catch { }
+        }
+
+        /// <summary>Reloads the store after the storage path setting changed.</summary>
+        public static bool OnStoragePathChanged(scnEditor editor)
+        {
+            _loadedDir = null;
+            _blueprints = new List<BackpackBlueprint>();
+            var ok = LoadFor(editor);
+            BackpackUi.Refresh(editor);
+            return ok;
         }
     }
 

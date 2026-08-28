@@ -56,7 +56,11 @@ namespace Litematica
                             ),
                             Separator(),
                             IridiumPreset.SwitchOption(sizes, s.Enabled,
-                                v => s.Enabled = v, "settings.enabled"),
+                                v =>
+                                {
+                                    s.Enabled = v;
+                                    BackpackController.ApplyEnabledState();
+                                }, "settings.enabled"),
                             Separator(),
                             IridiumPreset.IconText(sizes, IconStyle.Information, "settings.hint")
                         )

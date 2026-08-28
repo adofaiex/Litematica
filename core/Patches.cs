@@ -267,5 +267,30 @@ namespace Litematica
                 catch { return true; }
             }
         }
+
+        // --- entering play mode cancels the armed projection ---
+        [HarmonyPatch(typeof(scnEditor), "Play")]
+        public static class scnEditor_Play
+        {
+            public static void Prefix(scnEditor __instance)
+            {
+                if (!Main.Settings.Enabled) return;
+                try { BackpackController.OnPlayStarted(__instance); }
+                catch (Exception ex) { Main.Handler?.Error($"[Litematica][Patch] Play: {ex}"); }
+            }
+        }
+
+        // --- keep the native Enter/Escape keybinds from double-firing while a
+        //     projection is armed (they are consumed by the projection flow) ---
+        [HarmonyPatch(typeof(ADOFAI.Editor.EditorKeybindManager), "ExecutePressedActions")]
+        public static class EditorKeybindManager_ExecutePressedActions
+        {
+            public static bool Prefix()
+            {
+                if (!Main.Settings.Enabled) return true;
+                try { return !BackpackController.ShouldSuppressKeybinds; }
+                catch { return true; }
+            }
+        }
     }
 }
