@@ -31,6 +31,7 @@ backpack:
   importFailed: "导入失败"
   exported: "已导出：{0}"
   exportFailed: "导出失败"
+  fileDescription: "Litematica 投影 (.lmproj)"
   armed: "已选中投影——移动选择点，按 R 旋转，Enter 插入，Esc 取消"
   rotated: "旋转偏移：{0}°"
   previewHint: "点击砖块可更改预览位置——Enter插入，Esc取消"

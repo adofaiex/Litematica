@@ -30,6 +30,7 @@ backpack:
   importFailed: "Import failed"
   exported: "Exported to {0}"
   exportFailed: "Export failed"
+  fileDescription: "Litematica projection (.lmproj)"
   armed: "Projection selected — move the selection point, R rotates it, Enter inserts, Esc cancels"
   rotated: "Rotation offset: {0}°"
   previewHint: "Click tiles to change preview — Enter to insert, Esc to cancel"

@@ -41,6 +41,7 @@ namespace Litematica
         private static Texture2D? _ringTexture;
         private static TMP_FontAsset? _font;
         private static TMP_Text? _emptyHint;
+        private static TMP_Text? _importLabel;
         private static Sprite? _iconSprite;
         private static Sprite? _placeholderThumb;
 
@@ -66,6 +67,8 @@ namespace Litematica
             _panelVisible = false;
             _selectionSprite = null;
             _deleteSprite = null;
+            _emptyHint = null;
+            _importLabel = null;
         }
 
         public static void Refresh(scnEditor editor)
@@ -102,6 +105,13 @@ namespace Litematica
         public static void RefreshCards()
         {
             if (_listContent == null) return;
+            // Static labels are baked into uGUI once; keep them in sync with the
+            // current language (cards are rebuilt below anyway).
+            if (_importLabel != null)
+                _importLabel.text = LmI18n.Get("backpack.import");
+            if (_emptyHint != null)
+                _emptyHint.text = LmI18n.Get("backpack.emptyHint");
+
             foreach (var child in _items)
                 if (child.Root != null)
                     UnityEngine.Object.Destroy(child.Root.gameObject);
@@ -283,6 +293,7 @@ namespace Litematica
                 importLabel.color = Color.black;
                 importLabel.alignment = TextAlignmentOptions.Center;
                 importLabel.text = LmI18n.Get("backpack.import");
+                _importLabel = importLabel;
             }
 
             RefreshCards();

@@ -251,7 +251,7 @@ namespace Litematica
         public static void ImportProjection(scnEditor editor)
         {
             var dir = BackpackStore.DirectoryPath ?? DefaultStorageDir();
-            var path = LmFileDialog.ShowOpenFileDialog(LmI18n.Get("backpack.import"), "Litematica (.lmproj)", "lmproj", dir);
+            var path = LmFileDialog.ShowOpenFileDialog(LmI18n.Get("backpack.import"), LmI18n.Get("backpack.fileDescription"), "lmproj", dir);
             if (string.IsNullOrEmpty(path)) return;
 
             try
@@ -293,7 +293,7 @@ namespace Litematica
             var dir = BackpackStore.DirectoryPath ?? DefaultStorageDir();
             var safeName = string.IsNullOrWhiteSpace(blueprint.Name) ? "projection" : blueprint.Name;
             foreach (var c in Path.GetInvalidFileNameChars()) safeName = safeName.Replace(c, '_');
-            var path = LmFileDialog.ShowSaveFileDialog(LmI18n.Get("backpack.export"), "Litematica (.lmproj)", "lmproj", dir, safeName + ".lmproj");
+            var path = LmFileDialog.ShowSaveFileDialog(LmI18n.Get("backpack.export"), LmI18n.Get("backpack.fileDescription"), "lmproj", dir, safeName + ".lmproj");
             if (string.IsNullOrEmpty(path)) return;
 
             try
